@@ -869,6 +869,63 @@ func (s *Server) addPayment(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// markPaid is the "Paid" button: it records a payment of the subscription's
+// cost today and moves the renewal to the next cycle after today, which
+// clears the due flag in the ledger.
+func (s *Server) markPaid(w http.ResponseWriter, r *http.Request) {
+	p, _ := principalFrom(r)
+	id, err := pathID(r, "subscriptionID")
+	if err != nil {
+		s.sendError(w, err)
+		return
+	}
+	sub, err := s.Q.GetSubscription(r.Context(), db.GetSubscriptionParams{ID: id, OrganizationID: p.OrgID})
+	if err != nil {
+		s.fail(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if _, err := s.serviceFor(r.Context(), p, sub.ServiceID, true); err != nil {
+		s.sendError(w, err)
+		return
+	}
+	var body struct {
+		Note string `json:"note"`
+	}
+	if r.ContentLength != 0 && !s.decode(w, r, &body) {
+		return
+	}
+	body.Note = clip(body.Note, 500)
+	if err := fieldsafe.ScreenText(body.Note); err != nil {
+		s.fail(w, http.StatusBadRequest, "card_number")
+		return
+	}
+	custom := int32(0)
+	if sub.CustomIntervalDays != nil {
+		custom = *sub.CustomIntervalDays
+	}
+	today := spend.Today(s.now(), s.Loc)
+	next, ok := spend.AfterPayment(sub.RenewalDate, sub.BillingCycle, custom, today)
+	if !ok {
+		s.fail(w, http.StatusBadRequest, "bad_subscription")
+		return
+	}
+	if _, err := s.Q.InsertPayment(r.Context(), db.InsertPaymentParams{
+		SubscriptionID: id, PaidOn: today, AmountMinor: sub.CostMinor, Currency: sub.Currency, Note: body.Note,
+	}); err != nil {
+		s.sendError(w, err)
+		return
+	}
+	row, err := s.Q.SetRenewalDate(r.Context(), db.SetRenewalDateParams{ID: id, RenewalDate: next})
+	if err != nil {
+		s.sendError(w, err)
+		return
+	}
+	s.audit(r.Context(), p.OrgID, &p.UserID, "payment_recorded", "subscription", id.String(), map[string]string{
+		"previous_renewal": sub.RenewalDate.Format("2006-01-02"), "renewal_date": next.Format("2006-01-02"),
+	})
+	s.writeJSON(w, http.StatusOK, subscriptionView(row, s.Loc, s.now()))
+}
+
 func (s *Server) listPayments(w http.ResponseWriter, r *http.Request) {
 	p, _ := principalFrom(r)
 	id, err := pathID(r, "subscriptionID")

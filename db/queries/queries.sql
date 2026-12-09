@@ -579,6 +579,12 @@ DELETE FROM payment_methods WHERE id = $1 AND organization_id = $2;
 UPDATE subscriptions SET renewal_date = sqlc.arg(next_date), updated_at = now()
 WHERE id = sqlc.arg(id) AND renewal_date = sqlc.arg(previous_date) AND auto_renew;
 
+-- name: SetRenewalDate :one
+-- Records that a payment moved the subscription to its next renewal.
+UPDATE subscriptions SET renewal_date = $2, updated_at = now()
+WHERE id = $1
+RETURNING *;
+
 -- name: InsertRenewalAlert :exec
 INSERT INTO renewal_alerts (organization_id, subscription_id, days_before, due_on)
 VALUES ($1, $2, $3, $4)
@@ -589,7 +595,7 @@ SELECT a.id, a.subscription_id, a.days_before, a.due_on, a.created_at,
        sub.service_id, sub.name, sub.currency, sub.cost_minor
 FROM renewal_alerts a
 JOIN subscriptions sub ON sub.id = a.subscription_id
-WHERE a.organization_id = $1
+WHERE a.organization_id = $1 AND a.due_on = sub.renewal_date
 ORDER BY a.due_on, a.days_before;
 
 -- name: InsertCredentialFlag :one

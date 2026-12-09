@@ -9,8 +9,8 @@
 ![Services list with monthly totals and renewal markers](docs/screenshots/services.png)
 
 - Services grouped by category, each with one or more accounts and a subscription: monthly, quarterly, annual or a custom interval, in any currency.
-- Monthly spend per currency at the top. Renewals in the next 7 days are marked, and alerts go out at 7, 3 and 1 days.
-- Auto-renewing subscriptions roll forward to their next date by themselves.
+- Monthly spend per currency at the top. Renewals in the next 7 days are marked: All services shows how many are 4–7 days out and how many are 3 days or less, and each category lists the payments themselves.
+- A flag stays until someone presses **Mark paid** on the account, even past the due date. That records the payment and moves the date one billing cycle forward. Nothing moves a date on its own.
 - Search by service, host or login. Sort by name or by date added.
 - Export to CSV or Excel. Import a JSON backup.
 

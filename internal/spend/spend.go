@@ -153,6 +153,33 @@ func NextRenewal(renewal time.Time, cycle string, customDays int32, today time.T
 	}
 }
 
+// AfterPayment is the renewal date after a payment: the first date that is
+// whole billing cycles after renewal and later than today. Paying early moves
+// one cycle past the due date; paying late skips the cycles already missed.
+// ok is false when the cycle is unknown.
+func AfterPayment(renewal time.Time, cycle string, customDays int32, today time.Time) (time.Time, bool) {
+	if cycle == "custom" {
+		if customDays <= 0 {
+			return renewal, false
+		}
+		next := renewal.AddDate(0, 0, int(customDays))
+		for !next.After(today) {
+			next = next.AddDate(0, 0, int(customDays))
+		}
+		return next, true
+	}
+	months := map[string]int{"monthly": 1, "quarterly": 3, "annual": 12}[cycle]
+	if months == 0 {
+		return renewal, false
+	}
+	for k := 1; ; k++ {
+		next := addMonthsClamped(renewal, k*months)
+		if next.After(today) {
+			return next, true
+		}
+	}
+}
+
 func addMonthsClamped(date time.Time, months int) time.Time {
 	y, m, d := date.Date()
 	first := time.Date(y, m+time.Month(months), 1, 0, 0, 0, 0, time.UTC)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, explain } from "./api";
-import { dueLabel } from "./due";
+import { dueCounts, dueLabel, dueLevel, dueRows } from "./due";
 import type { AccountRecord, CustomField, FileRef } from "./crypto/vault";
 import { ACCEPT_ATTRIBUTE, MAX_FIELD_NAME, MAX_FIELD_VALUE, MAX_FIELDS, checkFields, extensionOf, formatSize } from "./files";
 import { categories, currencies, cycles, type Account, type Service, type Subscription, type WorkspaceData } from "./types";
@@ -141,16 +141,18 @@ export function Workspace({
             </button>
           )}
         </div>
-        {data.alerts.length > 0 && (
-          <div className="banner">
-            {data.alerts
-              .map((alert) => {
-                const service = data.services.find((item) => item.id === alert.service_id);
-                return `${service?.name ?? alert.name} due ${alert.due_on} · ${alert.cost} ${alert.currency}`;
-              })
-              .join("  ·  ")}
-          </div>
-        )}
+        <DueBox
+          category={category}
+          rows={dueRows(
+            category === "all" ? data.services : data.services.filter((service) => service.category === category),
+            data.accounts,
+            data.subscriptions,
+          )}
+          onOpen={(id) => {
+            setOpen({ ...open, [id]: true });
+            document.getElementById(`service-${id}`)?.scrollIntoView({ block: "nearest" });
+          }}
+        />
         {error && <div className="banner bad">{error}</div>}
         <p className="payment-legend" aria-label="Payment highlighting">
           <span className="warn">4–7 days until payment</span>
@@ -210,7 +212,7 @@ export function Workspace({
             const level = dueDays === null ? "" : dueDays <= 3 ? "danger" : "warning";
             const opened = open[service.id];
             return (
-              <section key={service.id} className={`service ${opened ? "open" : ""} ${level ? `due-${level}` : ""}`}>
+              <section key={service.id} id={`service-${service.id}`} className={`service ${opened ? "open" : ""} ${level ? `due-${level}` : ""}`}>
                 <button className="service-toggle" aria-expanded={opened} onClick={() => setOpen({ ...open, [service.id]: !opened })}>
                   <span className="identity">
                     <span className="logo" style={{ ["--logo-bg" as string]: service.logo_bg, ["--logo-fg" as string]: service.logo_fg }}>
@@ -301,6 +303,13 @@ export function Workspace({
                           }}
                           onOpenDocument={onOpenDocument}
                           onDelete={() => run(() => api(`/api/v1/accounts/${account.id}`, "DELETE", {}))}
+                          onMarkPaid={async () => {
+                            const sub = byService.subs.get(account.id);
+                            if (!sub) return;
+                            const next = (await api(`/api/v1/subscriptions/${sub.id}/paid`, "POST", {})) as Subscription;
+                            await onReload();
+                            setNotice(`${service.name} marked paid. Next payment ${next.renewal_date}.`);
+                          }}
                         />
                       ))}
                     </div>
@@ -337,6 +346,63 @@ export function Workspace({
         />
       )}
     </>
+  );
+}
+
+// DueBox sits above the ledger. On All services it only counts, so the page
+// stays readable; inside a category it names each payment in three columns.
+// A row goes away when someone presses "Mark paid" on that account.
+function DueBox({ category, rows, onOpen }: { category: string; rows: ReturnType<typeof dueRows>; onOpen: (serviceID: string) => void }) {
+  if (rows.length === 0) return null;
+  const counts = dueCounts(rows);
+  const plural = (n: number) => (n === 1 ? "1 service" : `${n} services`);
+  if (category === "all") {
+    return (
+      <div className="due-box" role="status">
+        {counts.warning > 0 && (
+          <span className="due-count due-warning">
+            <span className="glyph" aria-hidden="true">
+              ●
+            </span>
+            4–7 days: {plural(counts.warning)}
+          </span>
+        )}
+        {counts.danger > 0 && (
+          <span className="due-count due-danger">
+            <span className="glyph" aria-hidden="true">
+              ▲
+            </span>
+            3 days or less: {plural(counts.danger)}
+          </span>
+        )}
+        <span className="due-hint">Open a category to see which. Press Mark paid on the account to clear a flag.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="due-box due-list" role="status">
+      {rows.map((row, index) => {
+        const level = dueLevel(row.days);
+        return (
+          <div key={`${row.service_id}-${row.account}-${index}`} className={`due-row due-${level}`}>
+            <button type="button" className="due-service" onClick={() => onOpen(row.service_id)}>
+              <span className="glyph" aria-hidden="true">
+                {level === "danger" ? "▲" : "●"}
+              </span>
+              {row.service}
+              {row.account && <small>{row.account}</small>}
+            </button>
+            <span className="due-when">
+              {dueLabel(row.days)}
+              <small>{row.renewal_date}</small>
+            </span>
+            <span className="due-cost num">
+              {row.cost} {row.currency}
+            </span>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -488,6 +554,7 @@ function AccountEditor({
   onAttach,
   onRemoveDocument,
   onOpenDocument,
+  onMarkPaid,
 }: {
   account: Account;
   sub?: Subscription;
@@ -501,6 +568,7 @@ function AccountEditor({
   onAttach: (file: File) => Promise<void>;
   onRemoveDocument: (ref: FileRef) => Promise<void>;
   onOpenDocument: (ref: FileRef) => Promise<void>;
+  onMarkPaid: () => Promise<void>;
 }) {
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
@@ -621,7 +689,22 @@ function AccountEditor({
           <label className="field">
             <span>Next payment date</span>
             <input name="renewal_date" type="date" defaultValue={sub?.renewal_date ?? ""} disabled={readOnly} />
-            {due.level && <small className={`date-hint due-${due.level}`}>{dueLabel(due.days ?? 0)}</small>}
+            {(due.level || (sub && !readOnly)) && (
+              <span className="date-row">
+                {due.level && <small className={`date-hint due-${due.level}`}>{dueLabel(due.days ?? 0)}</small>}
+                {sub && !readOnly && (
+                  <button
+                    type="button"
+                    className={`text-button mark-paid ${busy ? "disabled" : ""}`}
+                    disabled={Boolean(busy)}
+                    title="Record today's payment and move the date one billing cycle forward"
+                    onClick={() => documentAction("paid", onMarkPaid)}
+                  >
+                    {busy === "paid" ? "Saving…" : "Mark paid"}
+                  </button>
+                )}
+              </span>
+            )}
           </label>
           <label className="field">
             <span>Custom interval, days</span>
