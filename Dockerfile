@@ -9,7 +9,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -19,7 +19,8 @@ COPY --from=web /src/web/dist ./internal/httpserver/dist
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/boriseltsyn ./cmd/boriseltsyn
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates \
     && adduser -D -u 10001 -H -s /sbin/nologin app
 COPY --from=build /out/boriseltsyn /usr/local/bin/boriseltsyn
 USER app
