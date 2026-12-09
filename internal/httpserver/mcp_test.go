@@ -56,7 +56,13 @@ func (f mcpFixture) token(t *testing.T, a *actor, canWrite bool) string {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create token %d %s", rec.Code, rec.Body.String())
 	}
-	return decodeJSON(t, rec.Body.Bytes())["token"].(string)
+	plain := decodeJSON(t, rec.Body.Bytes())["token"].(string)
+	// The fixture clock is pinned to 2026-10-19, but the token lookup compares
+	// expires_at with the database's real now(). Keep the token alive.
+	if _, err := f.srv.Pool.Exec(context.Background(), "UPDATE api_tokens SET expires_at = now() + interval '1 year' WHERE token_hash = $1", token.Hash(plain)); err != nil {
+		t.Fatal(err)
+	}
+	return plain
 }
 
 func (f mcpFixture) connect(t *testing.T, plain string) (*mcp.ClientSession, error) {

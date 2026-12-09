@@ -60,10 +60,11 @@ An MCP endpoint lets Claude and other agents answer "what is our monthly bill?" 
 
 ## Release
 
-**Latest: [v0.4.0](https://github.com/nostalpixel/borisyeltsin/tree/v0.4.0)**, early access. Image: `ghcr.io/nostalpixel/borisyeltsin:0.4.0` (`linux/amd64`, `linux/arm64`).
+**Latest: [v0.5.0](https://github.com/nostalpixel/borisyeltsin/tree/v0.5.0)**, early access. Image: `ghcr.io/nostalpixel/borisyeltsin:0.5.0` (`linux/amd64`, `linux/arm64`).
 
 | Version | Changes | Upgrade notes |
 |---|---|---|
+| 0.5.0 | Payment flags work like a checklist. The box above the ledger counts services on **All services** (4–7 days, 3 days or less) and lists each payment in three columns inside a category. A new **Mark paid** button on the account records the payment and moves the date one billing cycle forward; nothing else moves a date, so an overdue flag stays until a person confirms it. New `POST /api/v1/subscriptions/{id}/paid`. | No migration. Auto-renewing subscriptions no longer roll forward by themselves: press Mark paid when the charge goes through. `auto_renew` stays in the API for information. |
 | 0.4.0 | Accounts get **extra fields** (account ID, support PIN, contract number) and **documents** (contracts, invoices, keys), both encrypted with the password. Documents: PDF, OpenDocument, images or plain text, up to 10 MB; Microsoft and Apple formats are refused. Services list sorts by name or date added. Invitation keys are two words (`eggs-watermelon`). Saving an account without a cost or date no longer creates a 0.00 subscription due today. | Migration 005 adds a table. Backups grow with attached documents (up to 1 GB per vault). Open invitations from 0.3.0 keep working. |
 | 0.3.0 | AI agents: an MCP endpoint answers what renews when and what it costs, and adds subscriptions with a write token. New **Agents** page for personal tokens ([docs/MCP.md](docs/MCP.md), [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md)). Amounts above one trillion are refused. | Migration 004 adds a table. No other steps. |
 | 0.2.1 | Auto-renewing subscriptions move to their next renewal date instead of showing overdue forever. | No migration. |
@@ -94,7 +95,7 @@ The database URL inside Compose uses `sslmode=disable` on the Docker network. Pu
 
 ### Release images
 
-Tagged releases are published as `ghcr.io/nostalpixel/borisyeltsin` for `linux/amd64` and `linux/arm64`. Set `BORISELTSYN_VERSION` to a release version (for example `0.4.0`) and pull instead of building:
+Tagged releases are published as `ghcr.io/nostalpixel/borisyeltsin` for `linux/amd64` and `linux/arm64`. Set `BORISELTSYN_VERSION` to a release version (for example `0.5.0`) and pull instead of building:
 
 ```bash
 docker compose pull boriseltsyn
