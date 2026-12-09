@@ -3303,6 +3303,39 @@ func (q *Queries) SetEpochStatus(ctx context.Context, arg SetEpochStatusParams) 
 	return err
 }
 
+const setRenewalDate = `-- name: SetRenewalDate :one
+UPDATE subscriptions SET renewal_date = $2, updated_at = now()
+WHERE id = $1
+RETURNING id, service_id, account_id, payment_method_id, name, billing_cycle, custom_interval_days, renewal_date, cost_minor, currency, auto_renew, created_at, updated_at
+`
+
+type SetRenewalDateParams struct {
+	ID          uuid.UUID `json:"id"`
+	RenewalDate time.Time `json:"renewal_date"`
+}
+
+// Records that a payment moved the subscription to its next renewal.
+func (q *Queries) SetRenewalDate(ctx context.Context, arg SetRenewalDateParams) (Subscription, error) {
+	row := q.db.QueryRow(ctx, setRenewalDate, arg.ID, arg.RenewalDate)
+	var i Subscription
+	err := row.Scan(
+		&i.ID,
+		&i.ServiceID,
+		&i.AccountID,
+		&i.PaymentMethodID,
+		&i.Name,
+		&i.BillingCycle,
+		&i.CustomIntervalDays,
+		&i.RenewalDate,
+		&i.CostMinor,
+		&i.Currency,
+		&i.AutoRenew,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const setVaultRotationRequired = `-- name: SetVaultRotationRequired :exec
 UPDATE vaults SET rotation_required = $2 WHERE id = $1
 `
@@ -3509,39 +3542,6 @@ func (q *Queries) UpdateService(ctx context.Context, arg UpdateServiceParams) (S
 		&i.Notes,
 		&i.Tags,
 		&i.ArchivedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const setRenewalDate = `-- name: SetRenewalDate :one
-UPDATE subscriptions SET renewal_date = $2, updated_at = now()
-WHERE id = $1
-RETURNING id, service_id, account_id, payment_method_id, name, billing_cycle, custom_interval_days, renewal_date, cost_minor, currency, auto_renew, created_at, updated_at
-`
-
-type SetRenewalDateParams struct {
-	ID          uuid.UUID `json:"id"`
-	RenewalDate time.Time `json:"renewal_date"`
-}
-
-// Records that a payment moved the subscription to its next renewal.
-func (q *Queries) SetRenewalDate(ctx context.Context, arg SetRenewalDateParams) (Subscription, error) {
-	row := q.db.QueryRow(ctx, setRenewalDate, arg.ID, arg.RenewalDate)
-	var i Subscription
-	err := row.Scan(
-		&i.ID,
-		&i.ServiceID,
-		&i.AccountID,
-		&i.PaymentMethodID,
-		&i.Name,
-		&i.BillingCycle,
-		&i.CustomIntervalDays,
-		&i.RenewalDate,
-		&i.CostMinor,
-		&i.Currency,
-		&i.AutoRenew,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
