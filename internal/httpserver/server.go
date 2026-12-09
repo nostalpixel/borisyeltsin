@@ -126,6 +126,7 @@ func (s *Server) Handler() http.Handler {
 				r.Post("/subscriptions", s.createSubscription)
 				r.Patch("/subscriptions/{subscriptionID}", s.updateSubscription)
 				r.Post("/subscriptions/{subscriptionID}/payments", s.addPayment)
+				r.Post("/subscriptions/{subscriptionID}/paid", s.markPaid)
 				r.Get("/subscriptions/{subscriptionID}/payments", s.listPayments)
 				r.Get("/payment-methods", s.listPaymentMethods)
 				r.Post("/payment-methods", s.createPaymentMethod)

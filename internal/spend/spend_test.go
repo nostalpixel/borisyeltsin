@@ -104,3 +104,34 @@ func TestParseMinorRejectsOverflow(t *testing.T) {
 		t.Fatalf("bound: %d %v", v, err)
 	}
 }
+
+func TestAfterPayment(t *testing.T) {
+	day := func(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+	cases := []struct {
+		name    string
+		renewal time.Time
+		cycle   string
+		custom  int32
+		today   time.Time
+		want    time.Time
+		ok      bool
+	}{
+		{"paid early moves one cycle", day(2026, 12, 15), "monthly", 0, day(2026, 12, 10), day(2027, 1, 15), true},
+		{"paid on the day", day(2026, 12, 10), "monthly", 0, day(2026, 12, 10), day(2027, 1, 10), true},
+		{"paid late skips missed cycles", day(2026, 10, 5), "monthly", 0, day(2026, 12, 10), day(2027, 1, 5), true},
+		{"next lands today moves again", day(2026, 11, 10), "monthly", 0, day(2026, 12, 10), day(2027, 1, 10), true},
+		{"month end clamps", day(2027, 1, 31), "monthly", 0, day(2027, 1, 30), day(2027, 2, 28), true},
+		{"quarterly", day(2026, 12, 20), "quarterly", 0, day(2026, 12, 10), day(2027, 3, 20), true},
+		{"annual", day(2026, 12, 1), "annual", 0, day(2026, 12, 10), day(2027, 12, 1), true},
+		{"custom early", day(2026, 12, 12), "custom", 10, day(2026, 12, 10), day(2026, 12, 22), true},
+		{"custom late", day(2026, 11, 1), "custom", 10, day(2026, 12, 10), day(2026, 12, 11), true},
+		{"custom without days", day(2026, 12, 12), "custom", 0, day(2026, 12, 10), day(2026, 12, 12), false},
+		{"unknown cycle", day(2026, 12, 12), "weekly", 0, day(2026, 12, 10), day(2026, 12, 12), false},
+	}
+	for _, c := range cases {
+		got, ok := AfterPayment(c.renewal, c.cycle, c.custom, c.today)
+		if !got.Equal(c.want) || ok != c.ok {
+			t.Errorf("%s: got %s %v, want %s %v", c.name, got.Format("2006-01-02"), ok, c.want.Format("2006-01-02"), c.ok)
+		}
+	}
+}

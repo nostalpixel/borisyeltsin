@@ -68,7 +68,7 @@ Subscriptions renewing within a window, soonest first.
 |---|---|---|---|
 | `days` | integer | no | Look-ahead, 1 to 366, default 30 |
 
-Returns `today` and `subscriptions[]`. Overdue subscriptions have a negative `days_until_renewal` and come first; auto-renewing ones move forward on their own within a minute of midnight, so an overdue entry usually means `auto_renew` is false.
+Returns `today` and `subscriptions[]`. Overdue subscriptions have a negative `days_until_renewal` and come first. A date moves only when a person presses **Mark paid** in the app; `auto_renew` is kept for information and does not move anything.
 
 ### `list_subscriptions` (read)
 
