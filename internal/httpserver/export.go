@@ -22,6 +22,10 @@ func (s *Server) exportRows(r *http.Request) ([][]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	open, err := s.ledgerOpen(r.Context(), p.OrgID)
+	if err != nil {
+		return nil, err
+	}
 	accounts, err := s.Q.ListAccountsForOrg(r.Context(), p.OrgID)
 	if err != nil {
 		return nil, err
@@ -39,7 +43,7 @@ func (s *Server) exportRows(r *http.Request) ([][]string, error) {
 	header := []string{"Service", "Website", "Category", "Account", "Login", "Cost", "Currency", "Cycle", "Next payment", "Payment method", "Notes"}
 	rows := [][]string{header}
 	for _, svc := range services {
-		if svc.ArchivedAt.Valid || !authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grants[svc.ID][p.UserID]) {
+		if svc.ArchivedAt.Valid || !authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grants[svc.ID][p.UserID], open) {
 			continue
 		}
 		matched := false

@@ -24,16 +24,27 @@ func TestServiceAccess(t *testing.T) {
 		{"member grant views", "member", nil, true, true, false},
 		{"readonly own views", "readonly", &user, false, true, false},
 		{"member stranger", "member", &other, false, false, false},
+		{"readonly grant never edits", "readonly", &other, true, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := CanViewService(tc.role, user, tc.owner, tc.granted); got != tc.view {
+			if got := CanViewService(tc.role, user, tc.owner, tc.granted, false); got != tc.view {
 				t.Fatalf("view %v", got)
+			}
+			// An open ledger lets every valid role view; it never adds edit rights.
+			if got := CanViewService(tc.role, user, tc.owner, tc.granted, true); !got {
+				t.Fatalf("open ledger view %v", got)
 			}
 			if got := CanEditService(tc.role, user, tc.owner, tc.granted); got != tc.edit {
 				t.Fatalf("edit %v", got)
 			}
 		})
+	}
+}
+
+func TestOpenLedgerIgnoresUnknownRole(t *testing.T) {
+	if CanViewService("", uuid.New(), nil, false, true) || CanViewService("guest", uuid.New(), nil, false, true) {
+		t.Fatal("unknown role saw the open ledger")
 	}
 }
 

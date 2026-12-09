@@ -469,13 +469,18 @@ func (q *Queries) CreateInvitation(ctx context.Context, arg CreateInvitationPara
 }
 
 const createOrganization = `-- name: CreateOrganization :one
-INSERT INTO organizations (name) VALUES ($1) RETURNING id, name, created_at
+INSERT INTO organizations (name) VALUES ($1) RETURNING id, name, created_at, ledger_open
 `
 
 func (q *Queries) CreateOrganization(ctx context.Context, name string) (Organization, error) {
 	row := q.db.QueryRow(ctx, createOrganization, name)
 	var i Organization
-	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.LedgerOpen,
+	)
 	return i, err
 }
 
@@ -916,13 +921,18 @@ func (q *Queries) DeleteVaultMember(ctx context.Context, arg DeleteVaultMemberPa
 }
 
 const firstOrganization = `-- name: FirstOrganization :one
-SELECT id, name, created_at FROM organizations ORDER BY created_at LIMIT 1
+SELECT id, name, created_at, ledger_open FROM organizations ORDER BY created_at LIMIT 1
 `
 
 func (q *Queries) FirstOrganization(ctx context.Context) (Organization, error) {
 	row := q.db.QueryRow(ctx, firstOrganization)
 	var i Organization
-	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.LedgerOpen,
+	)
 	return i, err
 }
 
@@ -1261,13 +1271,18 @@ func (q *Queries) GetNextEpoch(ctx context.Context, organizationID uuid.UUID) (R
 }
 
 const getOrganization = `-- name: GetOrganization :one
-SELECT id, name, created_at FROM organizations WHERE id = $1
+SELECT id, name, created_at, ledger_open FROM organizations WHERE id = $1
 `
 
 func (q *Queries) GetOrganization(ctx context.Context, id uuid.UUID) (Organization, error) {
 	row := q.db.QueryRow(ctx, getOrganization, id)
 	var i Organization
-	err := row.Scan(&i.ID, &i.Name, &i.CreatedAt)
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.LedgerOpen,
+	)
 	return i, err
 }
 
@@ -2125,6 +2140,48 @@ type ListAuditEventsParams struct {
 
 func (q *Queries) ListAuditEvents(ctx context.Context, arg ListAuditEventsParams) ([]AuditEvent, error) {
 	rows, err := q.db.Query(ctx, listAuditEvents, arg.OrganizationID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AuditEvent{}
+	for rows.Next() {
+		var i AuditEvent
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrganizationID,
+			&i.ActorID,
+			&i.Action,
+			&i.TargetType,
+			&i.TargetID,
+			&i.Metadata,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAuditEventsForTarget = `-- name: ListAuditEventsForTarget :many
+SELECT id, organization_id, actor_id, action, target_type, target_id, metadata, created_at FROM audit_events
+WHERE organization_id = $1 AND target_type = $2 AND target_id = $3
+ORDER BY id DESC
+LIMIT 100
+`
+
+type ListAuditEventsForTargetParams struct {
+	OrganizationID uuid.UUID `json:"organization_id"`
+	TargetType     string    `json:"target_type"`
+	TargetID       string    `json:"target_id"`
+}
+
+func (q *Queries) ListAuditEventsForTarget(ctx context.Context, arg ListAuditEventsForTargetParams) ([]AuditEvent, error) {
+	rows, err := q.db.Query(ctx, listAuditEventsForTarget, arg.OrganizationID, arg.TargetType, arg.TargetID)
 	if err != nil {
 		return nil, err
 	}
@@ -3301,6 +3358,28 @@ type SetEpochStatusParams struct {
 func (q *Queries) SetEpochStatus(ctx context.Context, arg SetEpochStatusParams) error {
 	_, err := q.db.Exec(ctx, setEpochStatus, arg.OrganizationID, arg.Epoch, arg.Status)
 	return err
+}
+
+const setLedgerOpen = `-- name: SetLedgerOpen :one
+UPDATE organizations SET ledger_open = $2 WHERE id = $1
+RETURNING id, name, created_at, ledger_open
+`
+
+type SetLedgerOpenParams struct {
+	ID         uuid.UUID `json:"id"`
+	LedgerOpen bool      `json:"ledger_open"`
+}
+
+func (q *Queries) SetLedgerOpen(ctx context.Context, arg SetLedgerOpenParams) (Organization, error) {
+	row := q.db.QueryRow(ctx, setLedgerOpen, arg.ID, arg.LedgerOpen)
+	var i Organization
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CreatedAt,
+		&i.LedgerOpen,
+	)
+	return i, err
 }
 
 const setRenewalDate = `-- name: SetRenewalDate :one

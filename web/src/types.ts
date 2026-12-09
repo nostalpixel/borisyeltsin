@@ -18,6 +18,24 @@ export type Service = {
   logo_bg: string;
   logo_fg: string;
   notes: string;
+  owner_id: string | null;
+  // Whether the signed-in person may change this service (admin, or a
+  // manager who owns it or was granted it). Members only ever read.
+  can_edit: boolean;
+  created_at: string;
+};
+
+export type TeamUser = { id: string; email: string; display_name: string; role: string; status: string };
+
+export type Grant = { service_id: string; user_id: string };
+
+export type AuditEvent = {
+  id: number;
+  actor_id: string | null;
+  action: string;
+  target_type: string;
+  target_id: string;
+  metadata: Record<string, string> | null;
   created_at: string;
 };
 
@@ -48,8 +66,9 @@ export type Subscription = {
 };
 
 export type WorkspaceData = {
-  organization: { id: string; name: string; recovery_ready: boolean };
+  organization: { id: string; name: string; recovery_ready: boolean; ledger_open: boolean };
   services: Service[];
+  grants: Grant[];
   accounts: Account[];
   subscriptions: Subscription[];
   alerts: { id: string; service_id: string; name: string; days_before: number; due_on: string; cost: string; currency: string }[];

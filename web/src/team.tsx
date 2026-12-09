@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { api, explain } from "./api";
 import { pinKey, pinState } from "./crypto/pins";
-import type { PublicKey } from "./types";
+import { categories, type PublicKey, type TeamUser } from "./types";
 import { PinBadge, VerifyKeyDialog } from "./verify";
 import { StatusLine } from "./workspace";
 
-type UserRow = { id: string; email: string; display_name: string; role: string; status: string };
+type UserRow = TeamUser;
 type Flag = { id: string; reason: string; flagged_at: string };
 type Audit = { id: number; action: string; created_at: string; target_type: string };
 type Invitation = { id: string; email: string; issuer: string; subject: string; role: string; expires_at: string; accepted: boolean; revoked: boolean };
@@ -22,7 +22,16 @@ const roles: [string, string][] = [
   ["readonly", "Read-only"],
 ];
 
-export function TeamPage({ selfId }: { selfId: string }) {
+// What each role may do. The ledger (services, accounts, costs) and the
+// vault (passwords, documents) are separate systems with separate roles.
+const roleGuide: [string, string, string][] = [
+  ["Admin", "Sees and edits every service. Shares services, changes owners and roles, opens the ledger to everyone.", "Nothing by itself. Vault access comes from vault membership."],
+  ["Manager", "Creates services. Edits the ones they own or were granted. Can share those.", "Nothing by itself."],
+  ["Member", "Reads the services they were granted, or all of them when the ledger is open. Never edits.", "Nothing by itself."],
+  ["Read-only", "Same as Member. A grant never makes them an editor.", "Nothing by itself."],
+];
+
+export function TeamPage({ selfId, ledgerOpen, onLedgerOpen }: { selfId: string; ledgerOpen: boolean; onLedgerOpen: (open: boolean) => Promise<void> }) {
   const [tab, setTab] = useState<Tab>("people");
   const [users, setUsers] = useState<UserRow[]>([]);
   const [keys, setKeys] = useState<PublicKey[]>([]);
@@ -100,6 +109,35 @@ export function TeamPage({ selfId }: { selfId: string }) {
                 </button>
               </div>
             ))}
+            <div className="panel stack ledger-access">
+              <label className="switch">
+                <input type="checkbox" checked={ledgerOpen} onChange={(event) => run(() => onLedgerOpen(event.target.checked), event.target.checked ? "ledger opened to everyone" : "ledger limited to grants")} />
+                <span>
+                  <b>Everyone can see the whole ledger</b>
+                  <br />
+                  <span className="modal-hint">
+                    {ledgerOpen
+                      ? "Every active person reads every service. Editing still needs admin, or a manager who owns or was granted the service."
+                      : "People see only the services they own or were granted. Share from a service's Access panel, or grant a category below."}
+                  </span>
+                </span>
+              </label>
+              <div className="role-guide">
+                <div className="role-guide-head" aria-hidden="true">
+                  <span>Role</span>
+                  <span>Ledger</span>
+                  <span>Vault</span>
+                </div>
+                {roleGuide.map(([role, ledger, vault]) => (
+                  <div key={role} className="role-guide-row">
+                    <span className="service-name">{role}</span>
+                    <span>{ledger}</span>
+                    <span>{vault}</span>
+                  </div>
+                ))}
+                <p className="modal-hint">Vault roles (owner, manager, member) are set in Vault › Members and are independent of these.</p>
+              </div>
+            </div>
             <div className="data-table">
               <div className="data-head" aria-hidden="true">
                 <span>Person</span>
@@ -133,6 +171,28 @@ export function TeamPage({ selfId }: { selfId: string }) {
                   </span>
                   <span className={user.status === "revoked" ? "alert-text" : user.status === "active" ? "" : "warn-text"}>{user.status.replace("_", " ")}</span>
                   <span className="row-actions">
+                    {user.role !== "admin" && user.status === "active" && !ledgerOpen && (
+                      <select
+                        className="inline-select"
+                        aria-label={`Grant a category to ${user.email}`}
+                        value=""
+                        onChange={(event) => {
+                          const category = event.target.value;
+                          if (!category) return;
+                          run(async () => {
+                            const out = await api<{ granted: number }>(`/api/v1/users/${user.id}/grants`, "POST", { category });
+                            setNotice(`${out.granted} services granted to ${user.email}`);
+                          });
+                        }}
+                      >
+                        <option value="">Grant category…</option>
+                        {categories.slice(1).map(([id, label]) => (
+                          <option key={id} value={id}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     {user.id !== selfId && user.status !== "revoked" && (
                       <button
                         className="btn subtle danger"
