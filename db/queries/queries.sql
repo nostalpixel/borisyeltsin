@@ -13,6 +13,10 @@ INSERT INTO organizations (name) VALUES ($1) RETURNING *;
 -- name: GetOrganization :one
 SELECT * FROM organizations WHERE id = $1;
 
+-- name: SetLedgerOpen :one
+UPDATE organizations SET ledger_open = $2 WHERE id = $1
+RETURNING *;
+
 -- name: CountUsers :one
 SELECT count(*)::bigint FROM users WHERE organization_id = $1;
 
@@ -622,6 +626,12 @@ SELECT * FROM audit_events
 WHERE organization_id = $1
 ORDER BY id DESC
 LIMIT $2;
+
+-- name: ListAuditEventsForTarget :many
+SELECT * FROM audit_events
+WHERE organization_id = $1 AND target_type = $2 AND target_id = $3
+ORDER BY id DESC
+LIMIT 100;
 
 -- name: CreateAPIToken :one
 INSERT INTO api_tokens (organization_id, user_id, name, token_hash, can_write, expires_at)

@@ -183,9 +183,13 @@ func (s *Server) agentLedger(ctx context.Context, p Principal) (map[uuid.UUID]db
 	if err != nil {
 		return nil, nil, err
 	}
+	open, err := s.ledgerOpen(ctx, p.OrgID)
+	if err != nil {
+		return nil, nil, err
+	}
 	visible := map[uuid.UUID]db.Service{}
 	for _, svc := range services {
-		if !svc.ArchivedAt.Valid && authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grantSet[svc.ID][p.UserID]) {
+		if !svc.ArchivedAt.Valid && authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grantSet[svc.ID][p.UserID], open) {
 			visible[svc.ID] = svc
 		}
 	}
@@ -413,9 +417,13 @@ func (s *Server) archivedNamed(ctx context.Context, p Principal, name string) (b
 	if err != nil {
 		return false, err
 	}
+	open, err := s.ledgerOpen(ctx, p.OrgID)
+	if err != nil {
+		return false, err
+	}
 	for _, svc := range all {
 		if svc.ArchivedAt.Valid && strings.EqualFold(svc.Name, name) &&
-			authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grantSet[svc.ID][p.UserID]) {
+			authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grantSet[svc.ID][p.UserID], open) {
 			return true, nil
 		}
 	}

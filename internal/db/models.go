@@ -105,9 +105,10 @@ type OidcTransaction struct {
 }
 
 type Organization struct {
-	ID        uuid.UUID `json:"id"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	CreatedAt  time.Time `json:"created_at"`
+	LedgerOpen bool      `json:"ledger_open"`
 }
 
 type Payment struct {

@@ -256,6 +256,7 @@ export function App() {
         {view === "services" && data && (
           <Workspace
             data={data}
+            user={user}
             category={category}
             readOnly={user.role === "readonly"}
             records={open?.records ?? {}}
@@ -285,7 +286,16 @@ export function App() {
             />
           </Suspense>
         )}
-        {view === "team" && user.role === "admin" && <TeamPage selfId={user.id} />}
+        {view === "team" && user.role === "admin" && (
+          <TeamPage
+            selfId={user.id}
+            ledgerOpen={data?.organization.ledger_open ?? false}
+            onLedgerOpen={async (open) => {
+              await api("/api/v1/organization/ledger-open", "POST", { open });
+              await reloadWorkspace();
+            }}
+          />
+        )}
         {view === "agents" && user.status === "active" && <AgentsPage isAdmin={user.role === "admin"} readOnly={user.role === "readonly"} />}
       </main>
     </div>

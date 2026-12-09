@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,12 +32,25 @@ func (s *Server) grants(ctx context.Context, org uuid.UUID) (map[uuid.UUID]map[u
 	return out, nil
 }
 
+// ledgerOpen reads the organization-wide visibility switch.
+func (s *Server) ledgerOpen(ctx context.Context, org uuid.UUID) (bool, error) {
+	row, err := s.Q.GetOrganization(ctx, org)
+	if err != nil {
+		return false, err
+	}
+	return row.LedgerOpen, nil
+}
+
 func (s *Server) canView(ctx context.Context, p Principal, svc db.Service) (bool, error) {
 	grants, err := s.grants(ctx, p.OrgID)
 	if err != nil {
 		return false, err
 	}
-	return authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grants[svc.ID][p.UserID]), nil
+	open, err := s.ledgerOpen(ctx, p.OrgID)
+	if err != nil {
+		return false, err
+	}
+	return authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grants[svc.ID][p.UserID], open), nil
 }
 
 func (s *Server) canEdit(ctx context.Context, p Principal, svc db.Service) (bool, error) {
@@ -114,17 +128,33 @@ func (s *Server) workspace(w http.ResponseWriter, r *http.Request) {
 		s.sendError(w, err)
 		return
 	}
+	org, err := s.Q.GetOrganization(r.Context(), p.OrgID)
+	if err != nil {
+		s.sendError(w, err)
+		return
+	}
 	visible := map[uuid.UUID]bool{}
 	serviceOut := []map[string]any{}
 	for _, svc := range services {
 		if svc.ArchivedAt.Valid {
 			continue
 		}
-		if !authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grantSet[svc.ID][p.UserID]) {
+		if !authz.CanViewService(p.Role, p.UserID, svc.OwnerID, grantSet[svc.ID][p.UserID], org.LedgerOpen) {
 			continue
 		}
 		visible[svc.ID] = true
-		serviceOut = append(serviceOut, serviceView(svc))
+		view := serviceView(svc)
+		view["can_edit"] = authz.CanEditService(p.Role, p.UserID, svc.OwnerID, grantSet[svc.ID][p.UserID])
+		serviceOut = append(serviceOut, view)
+	}
+	grantOut := []map[string]any{}
+	for serviceID, users := range grantSet {
+		if !visible[serviceID] {
+			continue
+		}
+		for userID := range users {
+			grantOut = append(grantOut, map[string]any{"service_id": serviceID, "user_id": userID})
+		}
 	}
 	accounts, err := s.Q.ListAccountsForOrg(r.Context(), p.OrgID)
 	if err != nil {
@@ -198,19 +228,15 @@ func (s *Server) workspace(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	org, err := s.Q.GetOrganization(r.Context(), p.OrgID)
-	if err != nil {
-		s.sendError(w, err)
-		return
-	}
 	ready, err := recoveryReady(r.Context(), s.Q, p.OrgID)
 	if err != nil {
 		s.sendError(w, err)
 		return
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"organization":    map[string]any{"id": org.ID, "name": org.Name, "recovery_ready": ready != nil},
+		"organization":    map[string]any{"id": org.ID, "name": org.Name, "recovery_ready": ready != nil, "ledger_open": org.LedgerOpen},
 		"services":        serviceOut,
+		"grants":          grantOut,
 		"accounts":        accountOut,
 		"subscriptions":   subOut,
 		"payment_methods": methods,
@@ -421,8 +447,110 @@ func (s *Server) revokeGrant(w http.ResponseWriter, r *http.Request) {
 		s.sendError(w, err)
 		return
 	}
-	s.audit(r.Context(), p.OrgID, &p.UserID, "service_grant_revoked", "service", serviceID.String(), nil)
+	s.audit(r.Context(), p.OrgID, &p.UserID, "service_grant_revoked", "service", serviceID.String(), map[string]string{"user_id": userID.String()})
 	s.writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// grantMany gives one person access to several services at once: a whole
+// category, an explicit list, or both. Admins only; a manager shares service
+// by service through grantService.
+func (s *Server) grantMany(w http.ResponseWriter, r *http.Request) {
+	p, _ := principalFrom(r)
+	if err := s.requireAdmin(p); err != nil {
+		s.sendError(w, err)
+		return
+	}
+	userID, err := pathID(r, "userID")
+	if err != nil {
+		s.sendError(w, err)
+		return
+	}
+	if _, err := s.Q.GetUser(r.Context(), db.GetUserParams{ID: userID, OrganizationID: p.OrgID}); err != nil {
+		s.fail(w, http.StatusNotFound, "not_found")
+		return
+	}
+	var body struct {
+		Category   string      `json:"category"`
+		ServiceIDs []uuid.UUID `json:"service_ids"`
+	}
+	if !s.decode(w, r, &body) {
+		return
+	}
+	if body.Category != "" && !authz.ValidCategory(body.Category) {
+		s.fail(w, http.StatusBadRequest, "bad_service")
+		return
+	}
+	if body.Category == "" && len(body.ServiceIDs) == 0 {
+		s.fail(w, http.StatusBadRequest, "bad_grant")
+		return
+	}
+	all, err := s.Q.ListServicesForOrg(r.Context(), p.OrgID)
+	if err != nil {
+		s.sendError(w, err)
+		return
+	}
+	wanted := map[uuid.UUID]bool{}
+	for _, id := range body.ServiceIDs {
+		wanted[id] = true
+	}
+	granted := 0
+	for _, svc := range all {
+		if svc.ArchivedAt.Valid || !(wanted[svc.ID] || (body.Category != "" && svc.Category == body.Category)) {
+			continue
+		}
+		if err := s.Q.InsertGrant(r.Context(), db.InsertGrantParams{ServiceID: svc.ID, UserID: userID}); err != nil {
+			s.sendError(w, err)
+			return
+		}
+		s.audit(r.Context(), p.OrgID, &p.UserID, "service_granted", "service", svc.ID.String(), map[string]string{"user_id": userID.String()})
+		granted++
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"granted": granted})
+}
+
+// serviceAudit lists the audit events recorded against one service, for
+// people who may edit it.
+func (s *Server) serviceAudit(w http.ResponseWriter, r *http.Request) {
+	p, _ := principalFrom(r)
+	id, err := pathID(r, "serviceID")
+	if err != nil {
+		s.sendError(w, err)
+		return
+	}
+	if _, err := s.serviceFor(r.Context(), p, id, true); err != nil {
+		s.sendError(w, err)
+		return
+	}
+	rows, err := s.Q.ListAuditEventsForTarget(r.Context(), db.ListAuditEventsForTargetParams{
+		OrganizationID: p.OrgID, TargetType: "service", TargetID: id.String(),
+	})
+	if err != nil {
+		s.sendError(w, err)
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]any{"events": rows})
+}
+
+// setLedgerOpen flips organization-wide read access to the ledger.
+func (s *Server) setLedgerOpen(w http.ResponseWriter, r *http.Request) {
+	p, _ := principalFrom(r)
+	if err := s.requireAdmin(p); err != nil {
+		s.sendError(w, err)
+		return
+	}
+	var body struct {
+		Open bool `json:"open"`
+	}
+	if !s.decode(w, r, &body) {
+		return
+	}
+	org, err := s.Q.SetLedgerOpen(r.Context(), db.SetLedgerOpenParams{ID: p.OrgID, LedgerOpen: body.Open})
+	if err != nil {
+		s.sendError(w, err)
+		return
+	}
+	s.audit(r.Context(), p.OrgID, &p.UserID, "ledger_visibility_changed", "organization", p.OrgID.String(), map[string]string{"open": strconv.FormatBool(body.Open)})
+	s.writeJSON(w, http.StatusOK, map[string]any{"ledger_open": org.LedgerOpen})
 }
 
 type accountBody struct {

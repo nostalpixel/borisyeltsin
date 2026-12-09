@@ -63,10 +63,10 @@ Check a box only after tests for that slice pass.
 
 | App role | Services | Vault keys |
 |---|---|---|
-| admin | all metadata | none unless a vault member |
-| manager | owner or granted | none unless a vault member |
-| member | view owner or granted | none unless a vault member |
-| readonly | view owner or granted | none unless a vault member |
+| admin | all metadata; shares, changes owners, opens the ledger | none unless a vault member |
+| manager | edit owner or granted; view all when the ledger is open | none unless a vault member |
+| member | view owner or granted, or all when the ledger is open | none unless a vault member |
+| readonly | view owner or granted, or all when the ledger is open; never edits | none unless a vault member |
 
 | Vault role | Can |
 |---|---|

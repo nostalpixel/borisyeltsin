@@ -3,10 +3,11 @@ import { api, explain } from "./api";
 import { dueCounts, dueLabel, dueLevel, dueRows } from "./due";
 import type { AccountRecord, CustomField, FileRef } from "./crypto/vault";
 import { ACCEPT_ATTRIBUTE, MAX_FIELD_NAME, MAX_FIELD_VALUE, MAX_FIELDS, checkFields, extensionOf, formatSize } from "./files";
-import { categories, currencies, cycles, type Account, type Service, type Subscription, type WorkspaceData } from "./types";
+import { categories, currencies, cycles, type Account, type AuditEvent, type Grant, type Service, type SessionUser, type Subscription, type TeamUser, type WorkspaceData } from "./types";
 
 type Props = {
   data: WorkspaceData;
+  user: SessionUser;
   category: string;
   readOnly: boolean;
   records: Record<string, AccountRecord>;
@@ -24,6 +25,7 @@ const noRecord: AccountRecord = { password: "", fields: [], files: [] };
 
 export function Workspace({
   data,
+  user,
   category,
   readOnly,
   records,
@@ -44,6 +46,15 @@ export function Workspace({
   const [editing, setEditing] = useState<Service | null | "new">(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  // Teammates, for the owner picker and the Access panel. Loaded once.
+  const [users, setUsers] = useState<TeamUser[]>([]);
+  useEffect(() => {
+    api<{ users: TeamUser[] }>("/api/v1/users").then(
+      (out) => setUsers(out.users),
+      () => setUsers([]),
+    );
+  }, []);
+  const canCreate = user.role === "admin" || user.role === "manager";
 
   const byService = useMemo(() => {
     const accounts = new Map<string, Account[]>();
@@ -135,7 +146,7 @@ export function Workspace({
             <h1>{categories.find((item) => item[0] === category)?.[1]}</h1>
             <p className="stat-strip">{statLine(data)}</p>
           </div>
-          {!readOnly && (
+          {canCreate && (
             <button className="btn primary" onClick={() => setEditing("new")}>
               ＋ Add service
             </button>
@@ -211,6 +222,8 @@ export function Workspace({
             const dueDays = nearestDue(accounts, byService.subs);
             const level = dueDays === null ? "" : dueDays <= 3 ? "danger" : "warning";
             const opened = open[service.id];
+            // A member or a read-only user sees a granted service without editing it.
+            const frozen = readOnly || !service.can_edit;
             return (
               <section key={service.id} id={`service-${service.id}`} className={`service ${opened ? "open" : ""} ${level ? `due-${level}` : ""}`}>
                 <button className="service-toggle" aria-expanded={opened} onClick={() => setOpen({ ...open, [service.id]: !opened })}>
@@ -258,7 +271,7 @@ export function Workspace({
                           <span className="modal-hint">Name and site need review</span>
                         )}
                       </div>
-                      {!readOnly && (
+                      {!frozen && (
                         <div className="service-tools-right">
                           <button className="btn subtle" onClick={() => setEditing(service)}>
                             Edit service
@@ -269,6 +282,15 @@ export function Workspace({
                         </div>
                       )}
                     </div>
+                    <AccessPanel
+                      service={service}
+                      viewer={user}
+                      users={users}
+                      grants={data.grants.filter((grant) => grant.service_id === service.id)}
+                      onGrant={(userID) => run(() => api(`/api/v1/services/${service.id}/grants`, "POST", { user_id: userID }))}
+                      onRevoke={(userID) => run(() => api(`/api/v1/services/${service.id}/grants/${userID}`, "DELETE", {}))}
+                      onOwner={(userID) => run(() => api(`/api/v1/services/${service.id}`, "PATCH", { owner_id: userID }))}
+                    />
                     <div className="accounts">
                       {accounts.map((account, index) => (
                         <AccountEditor
@@ -277,7 +299,7 @@ export function Workspace({
                           account={account}
                           sub={byService.subs.get(account.id)}
                           record={recordOf(account)}
-                          readOnly={readOnly}
+                          readOnly={frozen}
                           canStore={canStore}
                           onSave={async (body, change) => {
                             await api(`/api/v1/accounts/${account.id}`, "PATCH", body);
@@ -313,7 +335,7 @@ export function Workspace({
                         />
                       ))}
                     </div>
-                    {!readOnly && (
+                    {!frozen && (
                       <button className="add-account" onClick={() => run(() => api(`/api/v1/services/${service.id}/accounts`, "POST", { label: `Account ${accounts.length + 1}` }))}>
                         ＋ Add account
                       </button>
@@ -336,6 +358,7 @@ export function Workspace({
         <ServiceDialog
           service={editing === "new" ? null : editing}
           category={category}
+          owners={user.role === "admin" ? users.filter((member) => member.status === "active") : []}
           onClose={() => setEditing(null)}
           onSave={async (body) => {
             if (editing === "new") await api("/api/v1/services", "POST", body);
@@ -821,14 +844,152 @@ function AccountEditor({
   );
 }
 
+function personLabel(member: TeamUser | undefined, fallback = "someone who left"): string {
+  if (!member) return fallback;
+  return member.display_name ? `${member.display_name} (${member.email})` : member.email;
+}
+
+// AccessPanel says who owns a service and who else may see it. Editors add
+// and remove grants here and can open the service's history. The grants
+// endpoints and audit events existed since 0.1.0; this is their first UI.
+function AccessPanel({
+  service,
+  viewer,
+  users,
+  grants,
+  onGrant,
+  onRevoke,
+  onOwner,
+}: {
+  service: Service;
+  viewer: SessionUser;
+  users: TeamUser[];
+  grants: Grant[];
+  onGrant: (userID: string) => void;
+  onRevoke: (userID: string) => void;
+  onOwner: (userID: string) => void;
+}) {
+  const [pick, setPick] = useState("");
+  const [history, setHistory] = useState<AuditEvent[] | null>(null);
+  const [historyError, setHistoryError] = useState("");
+  const byID = new Map(users.map((member) => [member.id, member]));
+  const owner = service.owner_id ? byID.get(service.owner_id) : undefined;
+  const granted = grants.map((grant) => grant.user_id);
+  const candidates = users.filter((member) => member.status === "active" && member.role !== "admin" && member.id !== service.owner_id && !granted.includes(member.id));
+  const editor = service.can_edit && viewer.role !== "readonly";
+
+  async function loadHistory() {
+    setHistoryError("");
+    try {
+      const out = await api<{ events: AuditEvent[] }>(`/api/v1/services/${service.id}/audit`);
+      setHistory(out.events);
+    } catch (err) {
+      setHistoryError(explain(err));
+    }
+  }
+
+  return (
+    <section className="access" aria-label={`Access to ${service.name}`}>
+      <div className="access-row">
+        <span className="access-label">Owner</span>
+        {viewer.role === "admin" && users.length > 0 ? (
+          <select className="inline-select" aria-label="Owner" value={service.owner_id ?? ""} onChange={(event) => onOwner(event.target.value)}>
+            {!service.owner_id && <option value="">Nobody</option>}
+            {users
+              .filter((member) => member.status === "active" || member.id === service.owner_id)
+              .map((member) => (
+                <option key={member.id} value={member.id}>
+                  {personLabel(member)}
+                </option>
+              ))}
+          </select>
+        ) : (
+          <span>{service.owner_id ? personLabel(owner) : "Nobody"}</span>
+        )}
+      </div>
+      <div className="access-row">
+        <span className="access-label">Shared with</span>
+        <span className="access-people">
+          {granted.length === 0 && <span className="modal-hint">Admins{service.owner_id ? " and the owner" : ""} only</span>}
+          {granted.map((userID) => {
+            const member = byID.get(userID);
+            return (
+              <span key={userID} className="chip">
+                {personLabel(member)}
+                {member && <small>{member.role === "manager" ? "can edit" : "reads"}</small>}
+                {editor && (
+                  <button type="button" aria-label={`Remove access for ${personLabel(member)}`} onClick={() => onRevoke(userID)}>
+                    ×
+                  </button>
+                )}
+              </span>
+            );
+          })}
+          {editor && candidates.length > 0 && (
+            <span className="access-add">
+              <select className="inline-select" aria-label="Share with" value={pick} onChange={(event) => setPick(event.target.value)}>
+                <option value="">Share with…</option>
+                {candidates.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {personLabel(member)} · {member.role}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn subtle"
+                disabled={!pick}
+                onClick={() => {
+                  onGrant(pick);
+                  setPick("");
+                }}
+              >
+                Grant
+              </button>
+            </span>
+          )}
+        </span>
+      </div>
+      {editor && (
+        <div className="access-row">
+          <span className="access-label">History</span>
+          <span className="access-history">
+            {history === null ? (
+              <button type="button" className="text-button" onClick={loadHistory}>
+                Show history
+              </button>
+            ) : history.length === 0 ? (
+              <span className="modal-hint">No events recorded.</span>
+            ) : (
+              <ul>
+                {history.map((event) => (
+                  <li key={event.id}>
+                    <span className="mono">{event.created_at.slice(0, 16).replace("T", " ")}</span> {event.action.replaceAll("_", " ")}
+                    {event.metadata?.user_id && <> · {personLabel(byID.get(event.metadata.user_id), "a former member")}</>}
+                    {event.actor_id && <small> by {personLabel(byID.get(event.actor_id), "a former member")}</small>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {historyError && <span className="import-error">{historyError}</span>}
+          </span>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function ServiceDialog({
   service,
   category,
+  owners,
   onClose,
   onSave,
 }: {
   service: Service | null;
   category: string;
+  // Active teammates an admin may name as owner; empty for everyone else.
+  owners: TeamUser[];
   onClose: () => void;
   onSave: (body: Record<string, unknown>) => Promise<void>;
 }) {
@@ -845,12 +1006,14 @@ function ServiceDialog({
           event.preventDefault();
           const form = new FormData(event.currentTarget);
           setError("");
+          const owner = String(form.get("owner_id") ?? "");
           onSave({
             name: String(form.get("name") ?? ""),
             url: String(form.get("url") ?? ""),
             category: String(form.get("category") ?? "other"),
             description: String(form.get("description") ?? ""),
             unclear: form.get("unclear") === "on",
+            ...(owner ? { owner_id: owner } : {}),
           }).catch((err) => setError(explain(err)));
         }}
       >
@@ -877,6 +1040,20 @@ function ServiceDialog({
           <span>Service note</span>
           <input name="description" maxLength={200} defaultValue={service?.description ?? ""} />
         </label>
+        {owners.length > 0 && (
+          <label className="field">
+            <span>Owner</span>
+            <select name="owner_id" defaultValue={service?.owner_id ?? ""}>
+              {!service && <option value="">Me</option>}
+              {owners.map((member) => (
+                <option key={member.id} value={member.id}>
+                  {personLabel(member)}
+                </option>
+              ))}
+            </select>
+            <small className="modal-hint">The owner can edit the service if they are a manager. Members and read-only users only read it.</small>
+          </label>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <input name="unclear" type="checkbox" defaultChecked={service?.unclear ?? false} /> Needs review
         </label>

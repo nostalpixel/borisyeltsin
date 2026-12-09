@@ -53,9 +53,13 @@ func ValidCurrency(code string) bool {
 }
 
 // CanViewService reports whether an app role may read a service.
-// Admins see the whole organization. Everyone else needs ownership or a grant.
-func CanViewService(role string, userID uuid.UUID, ownerID *uuid.UUID, granted bool) bool {
+// Admins see the whole organization. With the organization's ledger open,
+// every role does. Otherwise a person needs ownership or a grant.
+func CanViewService(role string, userID uuid.UUID, ownerID *uuid.UUID, granted bool, ledgerOpen bool) bool {
 	if role == "admin" {
+		return true
+	}
+	if ledgerOpen && ValidAppRole(role) {
 		return true
 	}
 	if granted {

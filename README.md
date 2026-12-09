@@ -11,6 +11,7 @@
 - Services grouped by category, each with one or more accounts and a subscription: monthly, quarterly, annual or a custom interval, in any currency.
 - Monthly spend per currency at the top. Renewals in the next 7 days are marked: All services shows how many are 4–7 days out and how many are 3 days or less, and each category lists the payments themselves.
 - A flag stays until someone presses **Mark paid** on the account, even past the due date. That records the payment and moves the date one billing cycle forward. Nothing moves a date on its own.
+- Each service has an **Access** panel: who owns it, who else can see it, and its history. Share a service with one person, grant a whole category from the Team page, or switch on **Everyone can see the whole ledger**. Managers edit what they own or were granted; members and read-only users only read.
 - Search by service, host or login. Sort by name or by date added.
 - Export to CSV or Excel. Import a JSON backup.
 
@@ -46,7 +47,7 @@ Each person gets a personal recovery key when they enroll. On top of that, two c
 
 ![A two-word invitation key, brink-scorch, shown once](docs/screenshots/invite.png)
 
-Sign-in goes through your own Authentik with MFA; there are no local passwords and no public sign-up. An invitation is a two-word key you can read out loud. It works once, for 24 hours, and only for the one Authentik account it was made for. Roles are admin, manager, member and read-only; keys need an admin's approval, and every change lands in the audit log.
+Sign-in goes through your own Authentik with MFA; there are no local passwords and no public sign-up. An invitation is a two-word key you can read out loud. It works once, for 24 hours, and only for the one Authentik account it was made for. Roles are admin, manager, member and read-only, and the Team page spells out what each may do in the ledger and in the vault; keys need an admin's approval, and every change lands in the audit log.
 
 ### Ask your AI agent
 
@@ -64,7 +65,7 @@ An MCP endpoint lets Claude and other agents answer "what is our monthly bill?" 
 
 | Version | Changes | Upgrade notes |
 |---|---|---|
-| 0.5.0 | Payment flags work like a checklist. The box above the ledger counts services on **All services** (4–7 days, 3 days or less) and lists each payment in three columns inside a category. A new **Mark paid** button on the account records the payment and moves the date one billing cycle forward; nothing else moves a date, so an overdue flag stays until a person confirms it. New `POST /api/v1/subscriptions/{id}/paid`. | No migration. Auto-renewing subscriptions no longer roll forward by themselves: press Mark paid when the charge goes through. `auto_renew` stays in the API for information. |
+| 0.5.0 | Payment flags work like a checklist. The box above the ledger counts services on **All services** (4–7 days, 3 days or less) and lists each payment in three columns inside a category. A new **Mark paid** button on the account records the payment and moves the date one billing cycle forward; nothing else moves a date, so an overdue flag stays until a person confirms it. New `POST /api/v1/subscriptions/{id}/paid`. **Ledger access from the UI**: an Access panel on every service (owner, grants, history), grant by category and an org-wide "everyone can see the whole ledger" switch on the Team page, which also explains the roles. Members and read-only users see granted services without edit controls. | Migration 006 adds one column; the switch starts off, so nothing becomes visible until an admin turns it on or grants access. Auto-renewing subscriptions no longer roll forward by themselves: press Mark paid when the charge goes through. `auto_renew` stays in the API for information. |
 | 0.4.0 | Accounts get **extra fields** (account ID, support PIN, contract number) and **documents** (contracts, invoices, keys), both encrypted with the password. Documents: PDF, OpenDocument, images or plain text, up to 10 MB; Microsoft and Apple formats are refused. Services list sorts by name or date added. Invitation keys are two words (`eggs-watermelon`). Saving an account without a cost or date no longer creates a 0.00 subscription due today. | Migration 005 adds a table. Backups grow with attached documents (up to 1 GB per vault). Open invitations from 0.3.0 keep working. |
 | 0.3.0 | AI agents: an MCP endpoint answers what renews when and what it costs, and adds subscriptions with a write token. New **Agents** page for personal tokens ([docs/MCP.md](docs/MCP.md), [docs/AGENT_INTEGRATION.md](docs/AGENT_INTEGRATION.md)). Amounts above one trillion are refused. | Migration 004 adds a table. No other steps. |
 | 0.2.1 | Auto-renewing subscriptions move to their next renewal date instead of showing overdue forever. | No migration. |
